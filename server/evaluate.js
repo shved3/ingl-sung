@@ -210,7 +210,24 @@ export async function answer(env, docs, question, history = [], options = {}) {
   let assessed = assessSources(docs, contextualQuestion, threshold, options.weights);
   const groq = !env.OLLAMA_MODEL?.trim() && Boolean(env.GROQ_API_KEY?.trim());
   const matches = assessed.filter(p => p.decision !== 'excluded');
-  const selective = groq && docs.length > 0 && (!matches.length || matches.reduce((size, p) => size + p.body.length + p.name.length + 100, 0) > 7500);
+  // A page reference in a uniquely named case file is an explicit source request.
+  // Keep the complete small file (including rules on other pages) in reading order.
+  const pageRequest = question.match(/\bSeite\s+(\d+)\b/i);
+  const idsIn = text => (text.toUpperCase().match(/\b[A-Z]{1,12}-\d+\b/g) || []);
+  const requestedIds = new Set(idsIn(question));
+  const namedDocs = pageRequest ? docs.filter(d => idsIn(d.name).some(id => requestedIds.has(id))) : [];
+  let explicitFile = false;
+  if (groq && namedDocs.length === 1) {
+    const sections = assessed.filter(p => p.doc === namedDocs[0].id);
+    const size = sections.reduce((n, p) => n + p.body.length, 0);
+    if (sections.some(p => p.page === Number(pageRequest[1])) && size <= 6500 && sections.length <= 130) {
+      explicitFile = true;
+      assessed = assessed.map(p => p.doc === namedDocs[0].id ? p : {
+        ...p, decision: 'excluded', reason: 'Die Frage nennt eine andere Akte und Seite.'
+      }).sort((a, b) => a.position - b.position);
+    }
+  }
+  const selective = !explicitFile && groq && docs.length > 0 && (!matches.length || matches.reduce((size, p) => size + p.body.length + p.name.length + 100, 0) > 7500);
   let selectionError;
   if (selective) {
     try { assessed = await selectGroqContext(env, assessed, contextualQuestion); }
@@ -295,7 +312,7 @@ export async function answer(env, docs, question, history = [], options = {}) {
     input.abschnitte = picks.map((p, i) => {
       const id = 'Q' + (i + 1);
       citations.set(id, p);
-      return { id, quelle: p.name, text: p.body, auswahl: p.decision };
+      return { id, quelle: p.name, seite: p.page, text: p.body, auswahl: p.decision };
     });
   }
   let draft;

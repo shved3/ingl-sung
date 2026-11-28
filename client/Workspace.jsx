@@ -118,11 +118,11 @@ function Result({
   const stage = id => r.audit?.steps?.find(step => step.id === id);
   const hasDraft = r.mode === 'KI' && r.text && (!stage('ai1') || stage('ai1').status === 'done');
   const reviewStep = stage('ai2');
-  const hasAudit = r.mode === 'KI' && (reviewStep ? reviewStep.status !== 'skipped' : r.score != null);
+  const hasAudit = (r.mode === 'KI' || r.mode === 'Journalprüfung') && (reviewStep ? reviewStep.status !== 'skipped' : r.score != null);
   const generationFailed = r.mode === 'KI' && !r.text && r.audit?.steps?.some(s => s.id === 'ai1' && s.status === 'failed');
   const heading = generationFailed ? 'Keine KI-Antwort erstellt' : r.mode === 'KI'
     ? (r.missing ? (r.reasoning && r.text ? 'Teilergebnis' : 'Klärungsbedarf') : r.warning ? 'KI-Entwurf · Prüfung offen' : r.review?.status === 'pending' ? 'Schlussfolgerung · Fachprüfung ausstehend' : r.review?.status === 'rejected' ? 'Fachlich abgelehnte Schlussfolgerung' : 'Schlussfolgerung')
-    : r.mode === 'Quellensuche' ? 'Ergebnis der Quellensuche' : 'Zugriff';
+    : r.mode === 'Journalprüfung' ? 'Ergebnis der Journalprüfung' : r.mode === 'Quellensuche' ? 'Ergebnis der Quellensuche' : 'Zugriff';
   return <div className="turn"><div className="bubble">{row.question}</div><div className="answername"><span className="smallMark"><Layers size={16} /></span>Evidence <small>{r.mode}</small></div><div className={hasDraft ? 'agentResult analystResult' : undefined}><h3 className="resultHeading">{hasDraft ? <>Antwort des Analysten <small>KI 1</small></> : heading}</h3>
  {r.text && <p className={r.mode === 'KI' ? 'answer primaryAnswer' : 'answer'}>{r.mode === 'KI' ? <strong>{agentNames(r.text)}</strong> : r.text}</p>}
  {r.mode === 'KI' && r.text && <p className="answerStatus">{heading}</p>}

@@ -92,7 +92,7 @@ async function model(env, system, data, review = false) {
         'Content-Type': 'application/json'
       },
       body: JSON.stringify({ model: modelName,
-        ...(review && !localModel && env.GROQ_API_KEY?.trim() && modelName.startsWith('openai/gpt-oss-') && { reasoning_effort: 'low', max_completion_tokens: 4096 }), ...(!(review && !localModel && env.GROQ_API_KEY?.trim()) && { response_format: { type: 'json_object' } }),
+        ...(!localModel && env.GROQ_API_KEY?.trim() && modelName.startsWith('openai/gpt-oss-') && { reasoning_effort: 'low', max_completion_tokens: 4096 }), ...(!(review && !localModel && env.GROQ_API_KEY?.trim()) && { response_format: { type: 'json_object' } }),
         messages: [{ role: 'system', content: system }, { role: 'user', content: JSON.stringify(data) }] }),
       signal: AbortSignal.timeout(45000)
     });
@@ -364,6 +364,7 @@ export async function answer(env, docs, question, history = [], options = {}) {
       'Gib JSON mit fazit, begruendung, luecke, missing (boolean) und refs (Liste von {id,quote}) zurück. Die Textfelder sind Zeichenketten.',
       'Benenne den tatsächlichen Vertragspartner, bevor du vertragliche Folgen bewertest. Ein Verstoß unter einem Vertrag mit einem anderen Rechtsträger ist nur ein Risikohinweis für die angefragte Partei. Schreibe ihr ohne eigene maßgebliche Regel weder ein Verbot noch eine Pflicht zur Entscheidung zu. Verstehe Entscheidungsfragen als Bitte um eine fachliche Einschätzung anhand der Unterlagen. Prüfe zuerst, welche konkreten Fakten für und gegen die Entscheidung sprechen. Erläutere diese mit Zahlen, Bedingungen und Quellen in mehreren Absätzen, auch wenn eine Regel, Zuständigkeit oder endgültige Freigabe fehlt. In diesem Fall gehören das belegte Teilergebnis in fazit, seine Herleitung in begruendung, die Quellen in refs und allein der verbleibende Nachweis in luecke. Ein fehlender Beschluss allein rechtfertigt keine leere Analyse. Formuliere ein bedingtes Ergebnis, falls die endgültige Entscheidung zusätzliche Angaben erfordert.',
       'fazit beantwortet die konkrete Frage direkt. begruendung verbindet belegte Tatsachen und zeigt bei Berechnungen Zahlen, Einheiten und Rechenweg.',
+      ...(sample ? ['Für die Stichprobe: Berichte Gesamtzahl und Zahl rechtzeitiger Freigaben. Erläutere nur auffällige Fälle kurz mit Unternehmen aus dem Dateinamen, Betrag, Zeit und Prüfhandlung. Zitiere die Betragsgrenze wortgetreu. Ein fehlender Journaleintrag lässt offen, ob eine Freigabe tatsächlich erteilt wurde. Nutze refs für die Belegzuordnung.'] : []),
       'Belege jede wesentliche Tatsachenbehauptung durch ein wörtliches Zitat. Fehlt ein Nachweis oder widersprechen sich entscheidende Angaben, setze missing=true und benenne die offene Angabe in luecke.',
       groq ? 'Für refs verwende ausschließlich Objekte mit id wie {"id":"Q3"}. Wähle die konkreten Abschnitte, die deine Aussagen tragen. Der Server übernimmt deren Originalwortlaut als Zitat.' : '',
       'Bei Lücken nur belegbare Teilergebnisse; ohne Beleg bleiben fazit und begruendung leer. Keine Aussagen über gesperrte Dateien. Keine Fachfreigabe behaupten.'

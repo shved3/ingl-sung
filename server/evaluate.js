@@ -203,6 +203,35 @@ async function selectGroqContext(env, assessed, question) {
   });
 }
 
+// For a numbered payout review, select the journal rows from each requested
+// readable file. Keep each distinct rule in full so differences are visible.
+function payoutSample(assessed, docs, question) {
+  const range = question.match(/\b([a-z]+)-(\d{2,6})\s*(?:bis|[–—-])\s*\1-(\d{2,6})\b/i);
+  if (!range || !/freigabe/i.test(question) || !/auszahl|buchung/i.test(question)) return null;
+  const [, prefix, first, last] = range;
+  const length = Number(last) - Number(first) + 1;
+  if (length < 2 || length > 100) return null;
+  const keep = new Set(), rules = new Set(), incomplete = [];
+  for (let n = Number(first); n <= Number(last); n++) {
+    const id = prefix + '-' + String(n).padStart(first.length, '0');
+    const title = new RegExp('^' + id + '(?:\\s|[_.-]|$)', 'i');
+    const files = docs.filter(d => title.test(d.name));
+    if (files.length !== 1) { incomplete.push(id); continue; }
+    const rows = assessed.filter(p => p.doc === files[0].id).sort((a,b) => a.position-b.position);
+    const fields = [/^Auszahlungsbetrag\b/i, /^Gebucht am\b/i, /^Erstfreigabe\b/i, /^Zweitfreigabe\b/i];
+    const groups = fields.map(f => rows.filter(p => f.test(p.body.trim())));
+    if (groups.some(g => !g.length)) incomplete.push(id);
+    for (const group of groups) for (const p of group) keep.add(p.id);
+    const ruleStart = rows.findIndex(p => /^Auszug aus Bankvorgabe\b/i.test(p.body.trim()));
+    if (ruleStart < 0) { incomplete.push(id); continue; }
+    const rule = rows.slice(ruleStart).filter(p => p.page === rows[ruleStart].page);
+    const key = rule.map(p => p.body.trim()).join(' ');
+    if (!rules.has(key)) for (const p of rule) keep.add(p.id);
+    rules.add(key);
+  }
+  return {keep, incomplete:[...new Set(incomplete)]};
+}
+
 export async function answer(env, docs, question, history = [], options = {}) {
   const threshold = sourceThreshold(env, options.threshold);
   const startedAt = new Date().toISOString();
@@ -210,7 +239,30 @@ export async function answer(env, docs, question, history = [], options = {}) {
   let assessed = assessSources(docs, contextualQuestion, threshold, options.weights);
   const groq = !env.OLLAMA_MODEL?.trim() && Boolean(env.GROQ_API_KEY?.trim());
   const matches = assessed.filter(p => p.decision !== 'excluded');
-  const selective = groq && docs.length > 0 && (!matches.length || matches.reduce((size, p) => size + p.body.length + p.name.length + 100, 0) > 7500);
+  // A page reference in a uniquely named case file is an explicit source request.
+  // Keep the complete small file (including rules on other pages) in reading order.
+  const pageRequest = question.match(/\bSeite\s+(\d+)\b/i);
+  const idsIn = text => (text.toUpperCase().match(/\b[A-Z]{1,12}-\d+\b/g) || []);
+  const requestedIds = new Set(idsIn(question));
+  const namedDocs = pageRequest ? docs.filter(d => idsIn(d.name).some(id => requestedIds.has(id))) : [];
+  let explicitFile = false;
+  if (groq && namedDocs.length === 1) {
+    const sections = assessed.filter(p => p.doc === namedDocs[0].id);
+    const size = sections.reduce((n, p) => n + p.body.length, 0);
+    if (sections.some(p => p.page === Number(pageRequest[1])) && size <= 6500 && sections.length <= 130) {
+      explicitFile = true;
+      assessed = assessed.map(p => p.doc === namedDocs[0].id ? p : {
+        ...p, decision: 'excluded', reason: 'Die Frage nennt eine andere Akte und Seite.'
+      }).sort((a, b) => a.position - b.position);
+    }
+  }
+  const sample = groq && payoutSample(assessed, docs, question);
+  if (sample) {
+    assessed = assessed.map(p => sample.keep.has(p.id) ? p : {
+      ...p, decision: 'excluded', reason: 'Außerhalb der angeforderten Buchungs- und Freigabeprüfung.'
+    }).sort((a,b) => a.name.localeCompare(b.name) || a.position-b.position);
+  }
+  const selective = !sample && !explicitFile && groq && docs.length > 0 && (!matches.length || matches.reduce((size, p) => size + p.body.length + p.name.length + 100, 0) > 7500);
   let selectionError;
   if (selective) {
     try { assessed = await selectGroqContext(env, assessed, contextualQuestion); }
@@ -255,6 +307,12 @@ export async function answer(env, docs, question, history = [], options = {}) {
     return { ...result, audit };
   };
   const ref = (p, quote) => ({ doc: p.doc, name: p.name, position: p.position, page: p.page, quote });
+  if (sample && (sample.incomplete.length || picks.reduce((n,p) => n+p.body.length+p.name.length+100,0) > 11000)) {
+    const gap = sample.incomplete.length ? 'Die angeforderten Einzelakten oder Journalfelder sind nicht eindeutig auffindbar: ' + sample.incomplete.join(', ') : 'Die vollständige Stichprobe überschreitet das Kontextbudget. Bitte in kleinere Aktenbereiche aufteilen.';
+    step('gate', 'blocked', gap);
+    return finish({ ...empty, gap });
+  }
+  if (sample) audit.limitation = 'Geprüfter Umfang: Auszahlungsbetrag, Buchungszeit, Erst- und Zweitfreigabe der genannten Einzelakten sowie die dokumentierten Bankvorgaben. Identische Regeltexte werden einmal vorgelegt.';
   if (selectionError) {
     step('gate', 'failed', selectionError);
     return finish({ ...empty, warning: selectionError });
@@ -295,7 +353,7 @@ export async function answer(env, docs, question, history = [], options = {}) {
     input.abschnitte = picks.map((p, i) => {
       const id = 'Q' + (i + 1);
       citations.set(id, p);
-      return { id, quelle: p.name, text: p.body, auswahl: p.decision };
+      return { id, quelle: p.name, seite: p.page, text: p.body, auswahl: p.decision };
     });
   }
   let draft;

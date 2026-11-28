@@ -85,3 +85,13 @@ for(const [party,source,expected] of [
     }
   });
 }
+
+test('Explizite Auszahlungsstichprobe nennt unvollständige Akten vor der Modellanfrage', async t => {
+  const call = simulate(t, []);
+  const file = {id:'one', name:'AB-001 Beispiel.pdf', issuer:'Bank', reviewed:true,
+    body:'Auszug aus Bankvorgabe K-01\nVor Auszahlung freigeben.\n[Seite 2]\nAuszahlungsbetrag 300 EUR\nGebucht am 10:00\nErstfreigabe 09:00\nZweitfreigabe 09:30'};
+  const r = await answer({GROQ_API_KEY:'test'}, [file], 'Prüfe AB-001 bis AB-002 auf Zweitfreigabe vor Auszahlung.');
+  assert.equal(call.mock.calls.length, 0);
+  assert.match(r.gap, /AB-002/);
+  assert.doesNotMatch(r.gap, /AB-001/);
+});

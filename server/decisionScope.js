@@ -11,6 +11,9 @@ function namedBank(text){
 }
 export function checkDecisionScope(result,question,sources){
   if(result.mode!=='KI' || !result.text)return;
+  const retrospective = /Buchungszeitpunkt|Zeitpunkt der Zweitfreigabe|rechtzeitig|Stichprobe|nachfassen|rechtzeitige|Originalbelege|Freigabejournal/i.test(question);
+  const newDecision = /(?:darf|muss|kann|soll|dürfen|müssen|können|sollen)[^?!.]{0,100}(?:genehmig|bewillig|ablehn|auszahl|freigeb|freigegeben)/i.test(question);
+  if (retrospective && !newDecision) return;
   const statements=[result.text,result.reasoning,...(result.claims||[]).map(c=>c.text)].filter(Boolean);
   const decisionQuestion=credit.test(question) && decision.test(question);
   const categoricalAnswer=decisionQuestion && /^(?:ja|nein)\b/i.test(result.text);

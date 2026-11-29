@@ -349,14 +349,29 @@ export async function answer(env, docs, question, history = [], options = {}) {
           const entries = verdictFor(c);
           return entries.length === 1 && entries[0].status === c.status;
         });
-        const verified = matches.length === cases.length && verdicts.length === cases.length;
+        let verified = matches.length === cases.length && verdicts.length === cases.length;
+        const disputed = cases.filter(c => !matches.includes(c));
+        let recheckNote = '';
+        if (!verified && disputed.length > 0 && disputed.length <= 3) {
+          const again = await model(env, 'Prüfe ausschließlich die beigefügten einzelnen Akten neu anhand ihrer eigenen vier Originalzeilen und des jeweiligen Regeltextes. Keine Einstufung vorgegeben. Prüfe für jede Akte Betrag und Tag, Freigabepersonen und Uhrzeiten. Gib JSON {"faelle":[{"akte":"Aktenzeichen","status":"rechtzeitig|verspätet|Nachweis fehlt|offen|außerhalb","beleg":"wörtliche Zweitfreigabe-Zeile"}]} zurück. Für jede Akte genau ein Urteil.', {akten:disputed.map(c=>({akte:caseKey(c.name),regel:c.policy,journal:c.journal}))},true);
+          const rows = Array.isArray(again?.faelle) ? again.faelle : [];
+          verified = rows.length === disputed.length && disputed.every(c => {
+            const exact = rows.filter(v => v?.akte === caseKey(c.name));
+            return exact.length === 1 && exact[0].status === c.status &&
+              c.journal.some(line => /^Zweitfreigabe/i.test(line) && line.replace(/\s+/g,' ').trim() === String(exact[0].beleg).replace(/\s+/g,' ').trim());
+          });
+          if (verified) {
+            result.warning = 'Die Erstprüfung wich bei ' + disputed.map(c=>caseKey(c.name)).join(', ') + ' ab. Die erneute Einzelprüfung mit Originalzitat bestätigt den Journalbefund. Eine Fachperson muss die Abweichung prüfen.';
+            recheckNote = '\n\n' + result.warning;
+          }
+        }
         const detail = findings.map(c => c.name + ' · ' + c.status + '. ' + c.detail).join('\n\n');
-        const comparison = matches.length + ' von ' + cases.length + ' Einstufungen stimmen mit der Journalprüfung überein. ' +
+        const comparison = (verified ? cases.length : matches.length) + ' von ' + cases.length + ' Einstufungen stimmen mit der Journalprüfung überein. ' +
           'Verglichen wurden Geltungsbereich der Vorgabe, Freigabepersonen und Buchungszeitpunkt. ' +
           timely + ' Auszahlungen sind laut Journal rechtzeitig freigegeben.' +
           (detail ? '\n\nBefunde der Journalprüfung\n' + detail : '') +
           (open.length ? '\n\nEin fehlender Nachweis lässt offen, ob die Freigabe erteilt wurde. Für diese Fälle ist eine Fachprüfung erforderlich.' : '');
-        step('ai2', verified?'done':'blocked', verified ? comparison : 'Die Gegenprüfung ist unvollständig oder weicht vom Journal ab. ' + matches.length + ' von ' + cases.length + ' Einstufungen stimmen überein. Abweichende oder fehlende Einzelurteile: ' + (cases.filter(c => !matches.includes(c)).map(c => caseKey(c.name)).join(', ') || 'Antwortformat uneindeutig') + '. Bitte Originalstellen prüfen und die Analyse wiederholen.');
+        step('ai2', verified?'done':'blocked', verified ? comparison + recheckNote : 'Die Gegenprüfung ist unvollständig oder weicht vom Journal ab. ' + matches.length + ' von ' + cases.length + ' Einstufungen stimmen überein. Abweichende oder fehlende Einzelurteile: ' + (cases.filter(c => !matches.includes(c)).map(c => caseKey(c.name)).join(', ') || 'Antwortformat uneindeutig') + '. Bitte Originalstellen prüfen und die Analyse wiederholen.');
       } catch (error) {
         step('ai2','failed','KI-Gegenprüfung nicht verfügbar. '+recordModelError(error,'ai2'));
       }

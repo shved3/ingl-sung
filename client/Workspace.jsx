@@ -145,7 +145,7 @@ function Result({
  {r.refs.map((v, i) => <details className="quote" key={i}><summary><FileText size={15} />{v.fileName || v.name} <small>{v.page ? (['XLS','XLSX'].includes(v.format) ? 'Blatt ' : 'S. ') + v.page + " · " : ""}Abs. {v.position}</small><ChevronDown size={14} /></summary><blockquote>{v.quote}</blockquote><button className="textBtn" onClick={() => openDoc(v.doc,v.page,v.position)}>Quelle öffnen <ArrowRight size={14} /></button></details>)}
  </div><div className={hasAudit ? 'agentResult auditorResult' : undefined}>
  {hasAudit && <><h3 className="resultHeading">Prüfung durch den Auditor <small>KI 2</small></h3>
- {reviewStep && !r.warning && <p className="auditOutcome">{agentNames(reviewStep.detail)}</p>}</>}
+ {reviewStep && (!r.warning || r.mode === 'Journalprüfung') && <p className="auditOutcome">{agentNames(reviewStep.detail)}</p>}</>}
  {r.warning && <p className="warning">{agentNames(r.warning)}</p>}
  {r.score != null && <details className="rating"><summary><span className={'dot ' + (r.release)} /><b>{r.score}/100</b> {r.mode === 'Quellensuche' ? 'Quellennachweis' : label(r.score)}<ChevronDown size={15} /></summary>{r.groups.map(g => <details key={g.name}><summary>{g.name}<ChevronDown size={14} /></summary>{g.items.map(c => <p key={c.label}><b>{c.label}</b> · {c.wert === null ? 'Entfällt' : c.wert + '/2'}<br />{c.grund}</p>)}</details>)}<small>Anteil der erreichten Punkte aus allen anwendbaren Kriterien.</small></details>}
  <ReviewTools row={row} previous={previous} allowRepeat={allowRepeat} repeat={repeat} busy={busy} />

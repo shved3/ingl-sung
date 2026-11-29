@@ -21,7 +21,7 @@ function printNote(row) {
   add('h1','Evidence · Prüfnotiz');
   add('p',new Date(row.created).toLocaleString('de-DE') + ' · ' + row.question);
   add('h2','Ergebnis und Prüfurteil');
-  if (r.release) add('p', {red:'Rot · Antwort zurückgehalten',yellow:'Gelb · Fachprüfung erforderlich',green:'Grün · Antwort freigegeben'}[r.release]);
+  if (r.release) add('p', {access:'Nachweise erforderlich',withheld:'Antwort zurückgehalten',red:'Rot · Widerspruch zwischen Analyst und Auditor',yellow:'Gelb · Fachprüfung erforderlich',green:'Grün · Antwort freigegeben'}[r.release]);
   const auditor = r.audit?.steps?.find(s => s.id === 'ai2');
   if (auditor) add('p', auditor.detail);
   add('p',r.text || 'Kein abschließendes Ergebnis.');

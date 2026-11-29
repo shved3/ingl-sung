@@ -116,7 +116,8 @@ function Result({
 }) {
   const r = row.result;
   const stage = id => r.audit?.steps?.find(step => step.id === id);
-  const hasDraft = r.mode === 'KI' && r.text && (!stage('ai1') || stage('ai1').status === 'done');
+  const journal = r.mode === 'Journalprüfung';
+  const hasDraft = (journal || r.mode === 'KI') && stage('ai1')?.status === 'done';
   const reviewStep = stage('ai2');
   const hasAudit = (r.mode === 'KI' || r.mode === 'Journalprüfung') && (reviewStep ? reviewStep.status !== 'skipped' : r.score != null);
   const generationFailed = r.mode === 'KI' && !r.text && r.audit?.steps?.some(s => s.id === 'ai1' && s.status === 'failed');
@@ -126,25 +127,30 @@ function Result({
   if (r.accessKeys?.length) {
     const ready = r.accessKeys.every(key => documents.some(d => d.name.startsWith(key+' ')));
     return <div className="turn"><div className="bubble">{row.question}</div>
-      <section className="agentResult"><p className="releaseFlag red">Rot · Antwort bei dieser Prüfung zurückgehalten</p>
-        <h3>{ready ? 'Lesefreigabe erteilt' : 'Lesefreigabe erforderlich'}</h3>
-        <p>{ready ? 'Die angefragten Akten sind jetzt in Ihrem Arbeitsbereich verfügbar. Starten Sie dieselbe Prüfung mit den neuen Leserechten.' : r.gap}</p>
+      <section className="accessCard"><div className="accessMark"><KeyRound size={21}/></div><div>
+        <h3>{ready ? 'Lesefreigabe erteilt' : 'Nachweise erforderlich'}</h3>
+        <p>{ready ? 'Die angefragten Akten sind verfügbar. Sie können Ihre Frage jetzt erneut prüfen lassen.' : 'Für die vollständige Prüfung benötigen Sie Leserechte für die folgenden Akten. Beantragen Sie die Freigabe bei der zuständigen Person.'}</p>
+        <div className="caseKeys">{r.accessKeys.map(key=><span key={key}><FileText size={13}/>{key}</span>)}</div>
         {ready ? <button className="primary" disabled={busy} onClick={()=>repeat(row.question)}>Mit freigegebenen Akten erneut prüfen</button>
           : <button className="primary" disabled={busy} onClick={()=>requestAccess(row.id)}>Lesefreigabe beantragen</button>}
-      </section></div>;
+      </div></section></div>;
   }
-  return <div className="turn"><div className="bubble">{row.question}</div><div className="answername"><span className="smallMark"><Layers size={16} /></span>Evidence <small>{r.mode}</small></div><p className={'releaseFlag '+r.release} role="status">{{red:'Rot · Antwort zurückgehalten',yellow:'Gelb · Fachprüfung erforderlich',green:'Grün · Antwort freigegeben'}[r.release]}</p>
- <div className={hasDraft ? 'agentResult analystResult' : undefined}><h3 className="resultHeading">{hasDraft ? <>Antwort des Analysten <small>KI 1</small></> : heading}</h3>
- {r.text && <p className={r.mode === 'KI' ? 'answer primaryAnswer' : 'answer'}>{r.mode === 'KI' ? <strong>{agentNames(r.text)}</strong> : r.text}</p>}
+  return <div className="turn"><div className="bubble">{row.question}</div><div className="answername"><span className="smallMark"><Layers size={16} /></span>Evidence <small>{r.mode}</small></div><p className={'releaseFlag '+r.release} role="status">{{access:'Nachweise erforderlich',withheld:'Antwort zurückgehalten',red:'Rot · Widerspruch zwischen Analyst und Auditor',yellow:'Gelb · Fachprüfung erforderlich',green:'Grün · Antwort freigegeben'}[r.release]}</p>
+ <div className={hasDraft || journal ? 'agentResult analystResult' : undefined}><h3 className="resultHeading">{hasDraft ? <><small>KI 1</small> Analyst</> : heading}</h3>
+ {r.text && <p className={hasDraft || journal ? 'answer primaryAnswer' : 'answer'}>{r.mode === 'KI' ? <strong>{agentNames(r.text)}</strong> : r.text}</p>}
  {r.mode === 'KI' && r.text && <p className="answerStatus">{heading}</p>}
- <ReviewBadge r={r} />
- {r.reasoning && <><h4 className="resultSubheading">Begründung</h4><p className="answer">{r.reasoning}</p></>}
+ {(!journal || r.review?.note || r.review?.status !== 'pending') && <ReviewBadge r={r} />}
+ {journal && r.reasoning ? <div className="caseFindings">{r.reasoning.split('\n\n').map(line => {
+   const split = line.indexOf(' — ');
+   return <section key={line}>{split < 0 ? line : <><h4>{line.slice(0,split)}</h4><p>{line.slice(split+3)}</p></>}</section>;
+ })}</div> : r.reasoning && <><h4 className="resultSubheading">Begründung</h4><p className="answer">{r.reasoning}</p></>}
  {r.gap && !r.accessKeys?.length && <p className="answer"><b>Offener Punkt</b><br />{agentNames(r.gap)}</p>}
  {r.mode === 'Quellensuche' && aiEnabled && <button className="textBtn" disabled={busy} onClick={() => repeat(row.question)}>Mit KI beantworten</button>}
- {r.refs.length > 0 && <h4 className="resultSubheading">Belege</h4>}
+ {r.refs.length > 0 && <details className="evidenceRefs"><summary><FileText size={15}/> Originalbelege <b>{r.refs.length}</b></summary>
  {r.refs.map((v, i) => <details className="quote" key={i}><summary><FileText size={15} />{v.fileName || v.name} <small>{v.page ? (['XLS','XLSX'].includes(v.format) ? 'Blatt ' : 'S. ') + v.page + " · " : ""}Abs. {v.position}</small><ChevronDown size={14} /></summary><blockquote>{v.quote}</blockquote><button className="textBtn" onClick={() => openDoc(v.doc,v.page,v.position)}>Quelle öffnen <ArrowRight size={14} /></button></details>)}
+ </details>}
  </div><div className={hasAudit ? 'agentResult auditorResult' : undefined}>
- {hasAudit && <><h3 className="resultHeading">Prüfung durch den Auditor <small>KI 2</small></h3>
+ {hasAudit && <><h3 className="resultHeading"><small>KI 2</small> Auditor</h3>
  {reviewStep && (!r.warning || r.mode === 'Journalprüfung') && <p className="auditOutcome">{agentNames(reviewStep.detail)}</p>}</>}
  {r.warning && <p className="warning">{agentNames(r.warning)}</p>}
  {r.score != null && <details className="rating"><summary><span className={'dot ' + (r.release)} /><b>{r.score}/100</b> {r.mode === 'Quellensuche' ? 'Quellennachweis' : label(r.score)}<ChevronDown size={15} /></summary>{r.groups.map(g => <details key={g.name}><summary>{g.name}<ChevronDown size={14} /></summary>{g.items.map(c => <p key={c.label}><b>{c.label}</b> · {c.wert === null ? 'Entfällt' : c.wert + '/2'}<br />{c.grund}</p>)}</details>)}<small>Anteil der erreichten Punkte aus allen anwendbaren Kriterien.</small></details>}

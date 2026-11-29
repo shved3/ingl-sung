@@ -6,7 +6,9 @@ test('Freigabe unterscheidet technische Sperre, fachliche Unsicherheit und beleg
   assert.equal(releaseState(result),'green');
   for (const update of [{missing:true},{score:69},{review:{status:'pending'}}])
     assert.equal(releaseState({...result,...update}),'yellow');
-  for (const update of [{accessKeys:['FK-009']},{refs:[]},{review:{status:'rejected'}},{audit:{steps:[{id:'ai2',status:'failed'}]}}])
-    assert.equal(releaseState({...result,...update}),'red');
+  for (const update of [{refs:[]},{review:{status:'rejected'}},{audit:{steps:[{id:'ai2',status:'failed'}]}}])
+    assert.equal(releaseState({...result,...update}),'withheld');
+  assert.equal(releaseState({...result,accessKeys:['FK-009']}),'access');
+  assert.equal(releaseState({...result,agentConflict:true}),'red');
   assert.equal(releaseState({...result,missing:true,review:{status:'confirmed'}}),'green');
 });

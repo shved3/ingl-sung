@@ -133,7 +133,7 @@ function applyPolicy(row, docs, decisions) {
       refs,
       newSources: r.provenance ? docs.filter(d => d.created > row.created && !prov.some(p => p.source === (d.sourceId || d.id))).map(d => d.name) : [],
       review, release,
-      ...(release === 'red' && {text:'',reasoning:'',claims:[], missing:true})
+      ...(['red','access','withheld'].includes(release) && {text:'',reasoning:'',claims:[], missing:true})
     }
   };
 }
@@ -145,7 +145,7 @@ const withheld = row => ({
     groups: [],
     score: null,
     missing: true,
-    mode: 'Zugriff abgelaufen', release:'red', gap:'Eine verwendete Quelle ist für Sie nicht mehr freigegeben.',
+    mode: 'Zugriff abgelaufen', release:'access', gap:'Eine verwendete Quelle ist für Sie nicht mehr freigegeben.',
     dependencies: []
   }
 });

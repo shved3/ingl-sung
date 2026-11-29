@@ -477,6 +477,26 @@ export async function answer(env, docs, question, history = [], options = {}) {
     step('ai2', 'skipped', 'Keine prüfbare KI-Antwort.');
     return finish({ ...empty, warning: 'Analyst konnte keine Antwort erstellen. ' + detail });
   }
+  // Ground a missing year comparison in a labelled earlier figure when the
+  // analyst returned a gap alone. The independent auditor checks this draft too.
+  let suppliedBaseline = false;
+  if (groq && draft?.missing === true && !draft.fazit?.trim?.() &&
+      Array.isArray(draft.refs) && !draft.refs.length && /änder|veränder|entwick|vergleich|gestieg|gesunk/i.test(question)) {
+    const years = [...new Set(question.match(/\b(?:19|20)\d{2}\b/g) || [])];
+    const metrics = picks.flatMap((p,i) => {
+      const m = p.body.trim().match(/^(Umsatz|Gewinn|Jahresüberschuss|EBITDA|EBIT)\s+(?:Geschäftsjahr\s+)?((?:19|20)\d{2})\s+([\d.,]+\s*(?:(?:Mio|Mrd|Tsd)\.?)?\s*(?:EUR|€))$/iu);
+      if (!m || !question.toLowerCase().includes(m[1].toLowerCase()) ||
+          !tokens(question).some(t => t.length >= 4 && /\p{L}/u.test(t) && p.name.toLowerCase().includes(t))) return [];
+      return [{id:'Q'+(i+1),name:p.name,metric:m[1],year:m[2],amount:m[3]}];
+    });
+    if (years.length === 1 && metrics.length === 1 && Number(metrics[0].year) === Number(years[0])-1) {
+      const m = metrics[0];
+      draft = {...draft, fazit:m.metric+' '+m.year+' laut '+m.name+': '+m.amount+'. Für '+years[0]+' fehlt ein belegter Vergleichswert.',
+        begruendung:'Die Originalstelle nennt den Vorjahreswert. Zur Berechnung der Veränderung fehlt der entsprechende Wert für '+years[0]+'.',
+        luecke:m.metric+' für das Geschäftsjahr '+years[0]+' nachweisen.',refs:[{id:m.id}]};
+      suppliedBaseline = true;
+    }
+  }
   const content = value => typeof value === 'string' ? value.trim().slice(0, 6000) : '';
   const refs = Array.isArray(draft?.refs) ? draft.refs.flatMap(r => {
     if (groq) {
@@ -495,7 +515,7 @@ export async function answer(env, docs, question, history = [], options = {}) {
     step('ai2', 'skipped', 'Keine valide KI-1-Antwort.');
     return finish({ ...empty, warning: 'Analyst lieferte keine ausreichend belegte Schlussfolgerung. Fundstellen prüfen oder Frage präzisieren.' });
   }
-  step('ai1', 'done', `${refs.length} Zitate im Originaltext bestätigt. ${draft.missing ? 'Nachweise bleiben offen.' : 'Entwurf erstellt; fachliche Prüfung folgt.'}`);
+  step('ai1', 'done', (suppliedBaseline ? 'Vorjahreswert aus der beschrifteten Originalzeile ergänzt. ' : '') + `${refs.length} Zitate im Originaltext bestätigt. ${draft.missing ? 'Nachweise bleiben offen.' : 'Entwurf erstellt; fachliche Prüfung folgt.'}`);
   const result = { ...empty, text: conclusion, reasoning, gap: draft.missing ? gap : '', refs, missing: draft.missing };
   // Missing claim verdicts must remain visible and open for a reviewer.
   const draftStatements = [conclusion, ...reasoning.split(/\n+|(?<=[.!?])\s+(?=[A-ZÄÖÜ])/u)].filter(Boolean);

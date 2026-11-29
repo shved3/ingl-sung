@@ -62,7 +62,7 @@ function ReviewBadge({
   const v = r.review;
   if (!v) return null;
   const text = {
-    pending: 'Gelb · Fachprüfung erforderlich',
+    pending: 'Zur Fachprüfung vorgemerkt',
     confirmed: 'Fachlich bestätigt',
     rejected: 'Rot · Fachlich abgelehnt'
   }[v.status];
@@ -112,7 +112,7 @@ function Result({
   request,
   repeat,
   busy,
-  aiEnabled, previous, allowRepeat, requestAccess
+  aiEnabled, previous, allowRepeat, requestAccess, documents = []
 }) {
   const r = row.result;
   const stage = id => r.audit?.steps?.find(step => step.id === id);
@@ -123,8 +123,17 @@ function Result({
   const heading = generationFailed ? 'Keine KI-Antwort erstellt' : r.mode === 'KI'
     ? (r.missing ? (r.reasoning && r.text ? 'Teilergebnis' : 'Klärungsbedarf') : r.warning ? 'KI-Entwurf · Prüfung offen' : r.review?.status === 'pending' ? 'Schlussfolgerung · Fachprüfung ausstehend' : r.review?.status === 'rejected' ? 'Fachlich abgelehnte Schlussfolgerung' : 'Schlussfolgerung')
     : r.mode === 'Journalprüfung' ? 'Ergebnis der Journalprüfung' : r.mode === 'Quellensuche' ? 'Ergebnis der Quellensuche' : 'Zugriff';
+  if (r.accessKeys?.length) {
+    const ready = r.accessKeys.every(key => documents.some(d => d.name.startsWith(key+' ')));
+    return <div className="turn"><div className="bubble">{row.question}</div>
+      <section className="agentResult"><p className="releaseFlag red">Rot · Antwort bei dieser Prüfung zurückgehalten</p>
+        <h3>{ready ? 'Lesefreigabe erteilt' : 'Lesefreigabe erforderlich'}</h3>
+        <p>{ready ? 'Die angefragten Akten sind jetzt in Ihrem Arbeitsbereich verfügbar. Starten Sie dieselbe Prüfung mit den neuen Leserechten.' : r.gap}</p>
+        {ready ? <button className="primary" disabled={busy} onClick={()=>repeat(row.question)}>Mit freigegebenen Akten erneut prüfen</button>
+          : <button className="primary" disabled={busy} onClick={()=>requestAccess(row.id)}>Lesefreigabe beantragen</button>}
+      </section></div>;
+  }
   return <div className="turn"><div className="bubble">{row.question}</div><div className="answername"><span className="smallMark"><Layers size={16} /></span>Evidence <small>{r.mode}</small></div><p className={'releaseFlag '+r.release} role="status">{{red:'Rot · Antwort zurückgehalten',yellow:'Gelb · Fachprüfung erforderlich',green:'Grün · Antwort freigegeben'}[r.release]}</p>
- {r.accessKeys?.length > 0 && <section className="agentResult"><h3>Lesefreigabe erforderlich</h3><p>{r.gap}</p><button className="primary" disabled={busy} onClick={()=>requestAccess(row.id)}>Lesefreigabe beantragen</button> <button disabled={busy} onClick={()=>repeat(row.question)}>Nach Genehmigung erneut prüfen</button></section>}
  <div className={hasDraft ? 'agentResult analystResult' : undefined}><h3 className="resultHeading">{hasDraft ? <>Antwort des Analysten <small>KI 1</small></> : heading}</h3>
  {r.text && <p className={r.mode === 'KI' ? 'answer primaryAnswer' : 'answer'}>{r.mode === 'KI' ? <strong>{agentNames(r.text)}</strong> : r.text}</p>}
  {r.mode === 'KI' && r.text && <p className="answerStatus">{heading}</p>}
@@ -374,7 +383,7 @@ export default function Workspace() {
  <main inert={menu || undefined}><div className="crumb">Arbeitsbereich <ChevronRight size={13} /><b>{view}</b></div>
  {error && !modal && <p role="alert" className="error">{error} <button onClick={() => E('')}>Schließen</button></p>}
  {view === 'Chat' && <div className={'chatPane ' + (!rows.length ? 'empty' : '')}>
- {!rows.length ? <div className="welcome"><span className="heroMark"><Layers size={32} strokeWidth={1.7} /></span><h1>Dokumente befragen.</h1><p>Stellen Sie eine Frage zu Ihren Unterlagen.{!data.aiEnabled && <><br />Aktuell ist die Quellensuche aktiv.</>}</p></div> : <div className="conversation">{rows.map(r => <Result allowRepeat previous={data.history.find(h => h.id === r.result.previousId)} key={r.id} row={r} requestAccess={requestAccess} aiEnabled={data.aiEnabled} busy={busy} request={request} openDoc={openDoc} repeat={ask} />)}<div ref={end} /></div>}
+ {!rows.length ? <div className="welcome"><span className="heroMark"><Layers size={32} strokeWidth={1.7} /></span><h1>Dokumente befragen.</h1><p>Stellen Sie eine Frage zu Ihren Unterlagen.{!data.aiEnabled && <><br />Aktuell ist die Quellensuche aktiv.</>}</p></div> : <div className="conversation">{rows.map(r => <Result allowRepeat previous={data.history.find(h => h.id === r.result.previousId)} key={r.id} row={r} documents={data.docs} requestAccess={requestAccess} aiEnabled={data.aiEnabled} busy={busy} request={request} openDoc={openDoc} repeat={ask} />)}<div ref={end} /></div>}
  <div className="composerWrap"><Scoring threshold={threshold ?? data.sourceThreshold ?? 70} standard={data.sourceThreshold ?? 70} setThreshold={setThreshold} weights={weights} setWeights={setWeights} busy={busy}/><form className="composer" onSubmit={e => {
             e.preventDefault();
             ask(question);
@@ -417,8 +426,9 @@ export default function Workspace() {
             action: 'revoke',
             id: q.id
           }))}>Zugriff widerrufen</button>}{q.recipient !== data.me?.email && q.status === 'approved' && q.expires > Date.now() && <button onClick={() => {
-            openThread('');
-            Q(q.purpose);
+            const original = data.history.find(h => h.result.accessKeys?.some(key => q.purpose === 'Lesefreigabe für '+key+' zur Kreditprüfung'));
+            openThread(original?.thread || '');
+            if (!original) Q(q.purpose);
           }}>Frage erneut öffnen</button>}</article>) : <Empty icon={KeyRound} title="Keine Freigabeanfragen" text="Hier sehen Sie eingehende und gesendete Anfragen." />)}
  </section>}</main>
  {modal && <div className="back" onClick={e => {

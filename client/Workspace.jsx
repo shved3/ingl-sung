@@ -112,7 +112,7 @@ function Result({
   request,
   repeat,
   busy,
-  aiEnabled, previous, allowRepeat
+  aiEnabled, previous, allowRepeat, requestAccess
 }) {
   const r = row.result;
   const stage = id => r.audit?.steps?.find(step => step.id === id);
@@ -123,12 +123,14 @@ function Result({
   const heading = generationFailed ? 'Keine KI-Antwort erstellt' : r.mode === 'KI'
     ? (r.missing ? (r.reasoning && r.text ? 'Teilergebnis' : 'Klärungsbedarf') : r.warning ? 'KI-Entwurf · Prüfung offen' : r.review?.status === 'pending' ? 'Schlussfolgerung · Fachprüfung ausstehend' : r.review?.status === 'rejected' ? 'Fachlich abgelehnte Schlussfolgerung' : 'Schlussfolgerung')
     : r.mode === 'Journalprüfung' ? 'Ergebnis der Journalprüfung' : r.mode === 'Quellensuche' ? 'Ergebnis der Quellensuche' : 'Zugriff';
-  return <div className="turn"><div className="bubble">{row.question}</div><div className="answername"><span className="smallMark"><Layers size={16} /></span>Evidence <small>{r.mode}</small></div><div className={hasDraft ? 'agentResult analystResult' : undefined}><h3 className="resultHeading">{hasDraft ? <>Antwort des Analysten <small>KI 1</small></> : heading}</h3>
+  return <div className="turn"><div className="bubble">{row.question}</div><div className="answername"><span className="smallMark"><Layers size={16} /></span>Evidence <small>{r.mode}</small></div><p className={'releaseFlag '+r.release} role="status">{{red:'Rot · Antwort zurückgehalten',yellow:'Gelb · Fachprüfung erforderlich',green:'Grün · Antwort freigegeben'}[r.release]}</p>
+ {r.accessKeys?.length > 0 && <section className="agentResult"><h3>Lesefreigabe erforderlich</h3><p>{r.gap}</p><button className="primary" disabled={busy} onClick={()=>requestAccess(row.id)}>Lesefreigabe beantragen</button> <button disabled={busy} onClick={()=>repeat(row.question)}>Nach Genehmigung erneut prüfen</button></section>}
+ <div className={hasDraft ? 'agentResult analystResult' : undefined}><h3 className="resultHeading">{hasDraft ? <>Antwort des Analysten <small>KI 1</small></> : heading}</h3>
  {r.text && <p className={r.mode === 'KI' ? 'answer primaryAnswer' : 'answer'}>{r.mode === 'KI' ? <strong>{agentNames(r.text)}</strong> : r.text}</p>}
  {r.mode === 'KI' && r.text && <p className="answerStatus">{heading}</p>}
  <ReviewBadge r={r} />
  {r.reasoning && <><h4 className="resultSubheading">Begründung</h4><p className="answer">{r.reasoning}</p></>}
- {r.gap && <p className="answer"><b>Offener Punkt</b><br />{agentNames(r.gap)}</p>}
+ {r.gap && !r.accessKeys?.length && <p className="answer"><b>Offener Punkt</b><br />{agentNames(r.gap)}</p>}
  {r.mode === 'Quellensuche' && aiEnabled && <button className="textBtn" disabled={busy} onClick={() => repeat(row.question)}>Mit KI beantworten</button>}
  {r.refs.length > 0 && <h4 className="resultSubheading">Belege</h4>}
  {r.refs.map((v, i) => <details className="quote" key={i}><summary><FileText size={15} />{v.fileName || v.name} <small>{v.page ? (['XLS','XLSX'].includes(v.format) ? 'Blatt ' : 'S. ') + v.page + " · " : ""}Abs. {v.position}</small><ChevronDown size={14} /></summary><blockquote>{v.quote}</blockquote><button className="textBtn" onClick={() => openDoc(v.doc,v.page,v.position)}>Quelle öffnen <ArrowRight size={14} /></button></details>)}
@@ -136,10 +138,10 @@ function Result({
  {hasAudit && <><h3 className="resultHeading">Prüfung durch den Auditor <small>KI 2</small></h3>
  {reviewStep && !r.warning && <p className="auditOutcome">{agentNames(reviewStep.detail)}</p>}</>}
  {r.warning && <p className="warning">{agentNames(r.warning)}</p>}
- {r.score != null && <details className="rating"><summary><span className={'dot ' + (r.review?.status === 'pending' ? 'yellow' : r.review?.status === 'rejected' ? 'red' : r.score >= 70 ? 'green' : r.score >= 50 ? 'yellow' : 'red')} /><b>{r.score}/100</b> {r.mode === 'Quellensuche' ? 'Quellennachweis' : label(r.score)}<ChevronDown size={15} /></summary>{r.groups.map(g => <details key={g.name}><summary>{g.name}<ChevronDown size={14} /></summary>{g.items.map(c => <p key={c.label}><b>{c.label}</b> · {c.wert === null ? 'Entfällt' : c.wert + '/2'}<br />{c.grund}</p>)}</details>)}<small>Anteil der erreichten Punkte aus allen anwendbaren Kriterien.</small></details>}
+ {r.score != null && <details className="rating"><summary><span className={'dot ' + (r.release)} /><b>{r.score}/100</b> {r.mode === 'Quellensuche' ? 'Quellennachweis' : label(r.score)}<ChevronDown size={15} /></summary>{r.groups.map(g => <details key={g.name}><summary>{g.name}<ChevronDown size={14} /></summary>{g.items.map(c => <p key={c.label}><b>{c.label}</b> · {c.wert === null ? 'Entfällt' : c.wert + '/2'}<br />{c.grund}</p>)}</details>)}<small>Anteil der erreichten Punkte aus allen anwendbaren Kriterien.</small></details>}
  <ReviewTools row={row} previous={previous} allowRepeat={allowRepeat} repeat={repeat} busy={busy} />
  </div><AuditTrail r={r} openDoc={openDoc} request={request} question={row.question} />
- {r.missing && <div className="need"><LockKeyhole size={17} /><span>Nachweis offen</span><button onClick={() => request(row.question)}>Nachweis anfragen</button><button disabled={busy} onClick={() => repeat(row.question)}>Erneut prüfen</button></div>}</div>;
+ {r.missing && !r.accessKeys?.length && <div className="need"><LockKeyhole size={17} /><span>Nachweis offen</span><button onClick={() => request(row.question)}>Nachweis anfragen</button><button disabled={busy} onClick={() => repeat(row.question)}>Erneut prüfen</button></div>}</div>;
 }
 export default function Workspace() {
   const [view, V] = useState('Chat'),
@@ -191,7 +193,8 @@ export default function Workspace() {
   useEffect(() => {
     refresh();
     const t = setInterval(refresh, 20000);
-    return () => clearInterval(t);
+    window.addEventListener('focus', refresh);
+    return () => { clearInterval(t); window.removeEventListener('focus', refresh); };
   }, []);
   const manager = ['manager', 'admin'].includes(data.me?.role),
     reviewer = ['reviewer', 'admin'].includes(data.me?.role);
@@ -273,6 +276,10 @@ export default function Workspace() {
       doc, position
     });
     pop('source', {...d,page:d.location || page,position});
+  });
+  const requestAccess = message => run(async () => {
+    await api({action:'requestAccess',message});
+    go('Freigaben');
   });
   const request = q => pop('request', {
     purpose: q,
@@ -367,7 +374,7 @@ export default function Workspace() {
  <main inert={menu || undefined}><div className="crumb">Arbeitsbereich <ChevronRight size={13} /><b>{view}</b></div>
  {error && !modal && <p role="alert" className="error">{error} <button onClick={() => E('')}>Schließen</button></p>}
  {view === 'Chat' && <div className={'chatPane ' + (!rows.length ? 'empty' : '')}>
- {!rows.length ? <div className="welcome"><span className="heroMark"><Layers size={32} strokeWidth={1.7} /></span><h1>Dokumente befragen.</h1><p>Stellen Sie eine Frage zu Ihren Unterlagen.{!data.aiEnabled && <><br />Aktuell ist die Quellensuche aktiv.</>}</p></div> : <div className="conversation">{rows.map(r => <Result allowRepeat previous={data.history.find(h => h.id === r.result.previousId)} key={r.id} row={r} aiEnabled={data.aiEnabled} busy={busy} request={request} openDoc={openDoc} repeat={ask} />)}<div ref={end} /></div>}
+ {!rows.length ? <div className="welcome"><span className="heroMark"><Layers size={32} strokeWidth={1.7} /></span><h1>Dokumente befragen.</h1><p>Stellen Sie eine Frage zu Ihren Unterlagen.{!data.aiEnabled && <><br />Aktuell ist die Quellensuche aktiv.</>}</p></div> : <div className="conversation">{rows.map(r => <Result allowRepeat previous={data.history.find(h => h.id === r.result.previousId)} key={r.id} row={r} requestAccess={requestAccess} aiEnabled={data.aiEnabled} busy={busy} request={request} openDoc={openDoc} repeat={ask} />)}<div ref={end} /></div>}
  <div className="composerWrap"><Scoring threshold={threshold ?? data.sourceThreshold ?? 70} standard={data.sourceThreshold ?? 70} setThreshold={setThreshold} weights={weights} setWeights={setWeights} busy={busy}/><form className="composer" onSubmit={e => {
             e.preventDefault();
             ask(question);
@@ -400,7 +407,7 @@ export default function Workspace() {
  {view === 'Prüfverlauf' && (data.history.length ? data.history.map(h => <button className="listRow" key={h.id} onClick={() => openThread(h.thread)}><History /><div><b>{h.question}</b><small>{date(h.created)} · {h.result.mode}{h.result.score != null ? ' · ' + h.result.score + '/100' : ''}</small></div><ChevronRight /></button>) : <Empty icon={History} title="Noch keine Prüfungen" text="Ihre beantworteten Fragen erscheinen hier." />)}
  {view === 'Freigaben' && (data.requests.length ? data.requests.map(q => <article className="requestRow" key={q.id}><span className="tag">{requestStatus(q)}</span><h3>{q.purpose}</h3><p>{q.recipient === data.me?.email ? 'Von ' + q.sender : 'An ' + q.recipient} · {date(q.created)}</p>{q.recipient === data.me?.email && q.status === 'open' && <div className="actions"><button className="primary" onClick={() => pop('review', {
               id: q.id,
-              doc: '',
+              doc: q.requestedDoc || '', locked: Boolean(q.requestedDoc),
               excerpt: '',
               days: 1
             })}>Freigabe prüfen</button><button disabled={busy} onClick={() => run(() => api({
@@ -441,7 +448,7 @@ export default function Workspace() {
  {form.ocr && <label className="check"><input required type="checkbox" checked={!!form.checked} onChange={e=>field('checked',e.target.checked)}/> Scantext, Beträge und Datumsangaben mit dem Original abgeglichen</label>}
  <label>Titel<input autoFocus required maxLength={150} value={form.name || ''} onChange={e => field('name', e.target.value)} /></label><label>Dokumenttext<textarea required rows="5" maxLength={200000} value={form.text || ''} readOnly={form.localFiles?.length > 0 && !form.ocr} onChange={e => field('text', e.target.value)} /></label><label>Wichtigkeit<select value={form.importance || 'normal'} onChange={e => field('importance', e.target.value)}><option value="normal">Normal</option><option value="important">Wichtig · fachliche Prüfung erforderlich</option></select></label><label>Herausgeber (optional)<input maxLength={160} onChange={e => field('issuer', e.target.value)} /></label><label className="check"><input type="checkbox" onChange={e => field('reviewed', e.target.checked)} /> Prüfstatus ist dokumentiert</label><label className="check"><input type="checkbox" disabled={!!form.cloud} checked={!!form.team} onChange={e => field('team', e.target.checked)} /> Für alle Nutzer dieser Website freigeben</label></>}
  {modal === 'request' && <><label>E-Mail der zuständigen Person<input type="email" autoFocus required value={form.recipient} onChange={e => field('recipient', e.target.value)} /></label><label>Welchen Nachweis benötigen Sie und wofür?<textarea required rows="4" value={form.purpose} onChange={e => field('purpose', e.target.value)} /></label><p className="muted">Die Anfrage erscheint im Freigabepostfach dieser Person, sobald sie Zugang zu dieser Website hat.</p></>}
- {modal === 'review' && <><label>Eigenes Dokument<select required value={form.doc} onChange={e => field('doc', e.target.value)}><option value="">Dokument auswählen</option>{data.docs.filter(d => d.mine).map(d => <option key={d.id} value={d.id}>{d.name}</option>)}</select></label><label>Wörtlicher Auszug<textarea rows="4" value={form.excerpt} onChange={e => field('excerpt', e.target.value)} placeholder="Leer lassen, um das gesamte Dokument freizugeben." /></label><label>Dauer<select value={form.days} onChange={e => field('days', Number(e.target.value))}><option value={1}>1 Tag</option><option value={7}>7 Tage</option></select></label></>}
+ {modal === 'review' && <><label>Eigenes Dokument<select disabled={form.locked} required value={form.doc} onChange={e => field('doc', e.target.value)}><option value="">Dokument auswählen</option>{data.docs.filter(d => d.mine || (form.locked && d.sourceId === form.doc)).map(d => <option key={d.id} value={form.locked ? (d.sourceId || d.id) : d.id}>{d.name}</option>)}</select></label><label>Wörtlicher Auszug<textarea rows="4" value={form.excerpt} onChange={e => field('excerpt', e.target.value)} placeholder="Leer lassen, um das gesamte Dokument freizugeben." /></label><label>Dauer<select value={form.days} onChange={e => field('days', Number(e.target.value))}><option value={1}>1 Tag</option><option value={7}>7 Tage</option></select></label></>}
  <button className="primary" disabled={busy || !!reading || auth || !loaded}>{busy ? 'Wird gespeichert …' : {
               upload: 'Dokument speichern',
               review: 'Befristet freigeben',

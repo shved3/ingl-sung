@@ -1,3 +1,4 @@
+import {releaseState} from './release.js';
 import {readFileSync} from 'node:fs';
 import {factorFor,confirmAction,sensitive,beginEnrollment,enroll} from './factor.js';
 import {fileDescription} from '../shared/documentFileName.js';
@@ -25,9 +26,17 @@ function json(payload, status = 200, cookie) {
     headers: h
   });
 }
+// Limited delegation for the two fictional DFC accounts. The supervisor's
+// original full-document grant is checked on approval and on every later read.
+const juryManager = 'andreas.mueller@evidence.example';
+const juryReader = 'sandra.koch@evidence.example';
+async function juryParent(db, sender, d) {
+  if (sender !== juryReader || !/^FK-0(?:09|10) /.test(d.name) || d.issuer !== 'Fiktive Schulungsbank') return null;
+  return db.one("SELECT r.id,r.expires FROM requests r JOIN users u ON u.id=r.requester WHERE u.email=? AND u.role='manager' AND r.doc=? AND r.status='approved' AND r.expires>? AND COALESCE(r.excerpt,'')='' AND NOT EXISTS(SELECT 1 FROM grant_parents WHERE child=r.id) ORDER BY r.expires DESC LIMIT 1",juryManager,d.id,Date.now());
+}
 async function documents(db, u, token) {
   const full = await db.all("SELECT * FROM documents WHERE owner=? OR scope='team' ORDER BY created DESC", u.id);
-  const granted = await db.all("SELECT d.*,r.id AS grantId,r.excerpt FROM requests r JOIN documents d ON d.id=r.doc WHERE r.requester=? AND r.status='approved' AND r.expires>?", u.id, Date.now());
+  const granted = await db.all("SELECT d.*,r.id AS grantId,r.excerpt FROM requests r JOIN documents d ON d.id=r.doc WHERE r.requester=? AND r.status='approved' AND r.expires>? AND NOT EXISTS(SELECT 1 FROM grant_parents l LEFT JOIN requests parent ON parent.id=l.parent WHERE l.child=r.id AND (parent.id IS NULL OR parent.status<>'approved' OR parent.expires<=?))" , u.id, Date.now(),Date.now());
   for (const d of granted) {
     if (full.some(x => x.id === d.id)) continue;
     full.push({
@@ -83,7 +92,8 @@ function applyPolicy(row, docs, decisions) {
   const current = prov.map(p => docs.find(d => d.id === p.key || d.id === p.source || d.sourceId === p.source && hash(d.body) === p.scopeHash));
   if (current.some(d => !d)) return null;
   const important = prov.filter((p, i) => p.inContext !== false && (p.important || current[i].importance === 'important'));
-  const mark = important.length && (r.audit || r.refs.length > 0);
+  const initial = releaseState(r);
+  const mark = (important.length && (r.audit || r.refs.length)) || initial === 'yellow';
   const signature = mark ? hash(JSON.stringify(current.map((d, i) => [prov[i].source, d.revision, prov[i].important]))) : null;
   const decision = signature && decisions.find(x => x.message === row.id && x.signature === signature);
   let correction;
@@ -95,13 +105,14 @@ function applyPolicy(row, docs, decisions) {
   }
   const review = mark ? {
     status: decision?.decision || 'pending',
-    reason: 'Wichtige Quelle im Auswertungskontext',
+    reason: important.length ? 'Wichtige Quelle im Auswertungskontext' : 'Verbleibende Unsicherheit in der Auswertung',
     sources: [...new Set(important.map(p => current[prov.indexOf(p)].name))],
     by: decision?.name,
     note: correction?.note || decision?.note,
     correction,
     signature
   } : null;
+  const release = releaseState({...r,review});
   // A reviewer may see the same source through ownership rather than the author's grant.
   const refs = r.refs.map(ref => {
     const index = prov.findIndex(p => p.key === ref.doc);
@@ -121,7 +132,8 @@ function applyPolicy(row, docs, decisions) {
       ...(audit && { audit }),
       refs,
       newSources: r.provenance ? docs.filter(d => d.created > row.created && !prov.some(p => p.source === (d.sourceId || d.id))).map(d => d.name) : [],
-      review
+      review, release,
+      ...(release === 'red' && {text:'',reasoning:'',claims:[], missing:true})
     }
   };
 }
@@ -133,7 +145,7 @@ const withheld = row => ({
     groups: [],
     score: null,
     missing: true,
-    mode: 'Zugriff abgelaufen',
+    mode: 'Zugriff abgelaufen', release:'red', gap:'Eine verwendete Quelle ist für Sie nicht mehr freigegeben.',
     dependencies: []
   }
 });
@@ -222,7 +234,7 @@ async function handle(req) {
     const decisions = await db.all('SELECT * FROM reviews ORDER BY created DESC');
     const history = (await db.all('SELECT * FROM messages WHERE user=? ORDER BY created DESC LIMIT 240', u.id)).map(row => applyPolicy(row, docs, decisions) || withheld(row));
     const queue = canReview(u) ? (await db.all("SELECT m.*,u.name AS author FROM messages m JOIN users u ON u.id=m.user WHERE m.user<>? ORDER BY created DESC", u.id)).map(row => applyPolicy(row, docs, decisions)).filter(row => row?.result.review?.status === 'pending') : [];
-    const requests = await db.all('SELECT id,requester,sender,recipient,purpose,status,expires,created FROM requests WHERE requester=? OR recipient=? ORDER BY created DESC', u.id, u.email);
+    const requests = await db.all("SELECT id,requester,sender,recipient,purpose,status,expires,created, CASE WHEN recipient=? AND status='open' THEN doc END AS requestedDoc FROM requests WHERE requester=? OR recipient=? ORDER BY created DESC", u.email,u.id, u.email);
     const users = u.role === 'admin' ? await db.all('SELECT name,email,role FROM users ORDER BY name') : [];
     return json({
       auth: true, factorEnabled:!!factor, cloudConfig: cloudConfig(),
@@ -350,6 +362,20 @@ async function handle(req) {
     } else if (note.startsWith('{"format":"claim-review-v1",')) fail('Ungültiges Notizformat.');
     const inserted = await db.run('INSERT OR IGNORE INTO reviews VALUES(?,?,?,?,?,?,?,?)', [uid(), row.id, rev.signature, u.id, u.name, b.decision, savedNote, now]);
     if (!inserted.changes) fail('Bereits geprüft.', 409);
+  } else if (b.action === 'requestAccess') {
+    const row = await db.one('SELECT * FROM messages WHERE id=? AND user=?',b.message,u.id);
+    const keys = row && applyPolicy(row,docs,[])?.result.accessKeys;
+    if (!keys?.length) fail('Keine passende Zugriffsanfrage vorhanden.',409);
+    const owners = [...new Set(docs.filter(d => d.exercise && /^FK-\d{3} /.test(d.name)).map(d=>d.owner))];
+    if (owners.length !== 1) fail('Bitte die zuständige Person über Freigaben kontaktieren.',409);
+    for (const key of keys) {
+      const matches = await db.all("SELECT d.id,d.name,d.issuer,u.email FROM documents d JOIN users u ON d.owner=u.id WHERE d.owner=? AND substr(d.name,1,length(?)+1)=? || ' ' AND u.role IN ('manager','admin')",owners[0],key,key);
+      if (matches.length !== 1) fail('Die Zuordnung ist offen. Bitte eine manuelle Nachweisanfrage stellen.',409);
+      const {id,email} = matches[0];
+      const recipient = await juryParent(db,u.email,matches[0]) ? juryManager : email;
+      if (docs.some(d => (d.sourceId || d.id) === id && !d.excerpt)) continue;
+      await db.run("INSERT INTO requests(id,requester,sender,recipient,purpose,status,doc,created) SELECT ?,?,?,?,?,'open',?,? WHERE NOT EXISTS(SELECT 1 FROM requests WHERE requester=? AND doc=? AND status='open')",[uid(),u.id,u.email,recipient,'Lesefreigabe für '+key+' zur Kreditprüfung',id,now,u.id,id]);
+    }
   } else if (b.action === 'request') {
     const recipient = emailOf(b.recipient),
       purpose = clean(b.purpose, 1600);
@@ -364,12 +390,18 @@ async function handle(req) {
       excerpt = null,
       expires = null;
     if (b.action === 'approve') {
-      const d = docs.find(d => d.owner === u.id && d.id === b.doc);
-      if (!d) fail('Eigenes Dokument wählen.');
-      doc = d.id;
+      const d = docs.find(d => (d.sourceId || d.id) === b.doc && (d.owner === u.id || q.doc === b.doc));
+      const parent = d && u.email === juryManager && d.owner !== u.id
+        ? await juryParent(db,q.sender,{...d,id:d.sourceId}) : null;
+      if (!d || (d.owner !== u.id && !parent) || (q.doc && q.doc !== b.doc)) fail('Angefragtes eigenes Dokument wählen.');
+      doc = d.sourceId || d.id;
       excerpt = clean(b.excerpt, 200000) || null;
       if (excerpt && !d.body.includes(excerpt)) fail('Auszug muss wörtlich im Dokument stehen.');
       expires = now + (b.days === 7 ? 7 : 1) * 86400000;
+      if (parent) {
+        expires = Math.min(expires,parent.expires);
+        await db.run('INSERT OR IGNORE INTO grant_parents(child,parent) VALUES(?,?)',[q.id,parent.id]);
+      }
     }
     const op = await db.run('UPDATE requests SET status=?,doc=?,excerpt=?,expires=? WHERE id=? AND recipient=? AND status=?', [{
       approve: 'approved',

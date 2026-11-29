@@ -95,3 +95,11 @@ test('Explizite Auszahlungsstichprobe nennt unvollständige Akten vor der Modell
   assert.match(r.gap, /AB-002/);
   assert.doesNotMatch(r.gap, /AB-001/);
 });
+
+test('Kurze Kennzahl bleibt bei leerer Katalogauswahl für den Analysten sichtbar', async t => {
+  const source = {id:'firma',name:'Hafenwerk GmbH',body:'Umsatz Geschäftsjahr 2025 4,2 Mio. EUR\n' + ('Langer allgemeiner Beschreibungstext. '.repeat(7)+'\n').repeat(40)};
+  const call = simulate(t,[{ids:[]},{fazit:'',begruendung:'',luecke:'Vergleichswert offen',missing:true,refs:[]},{}]);
+  await answer({GROQ_API_KEY:'test'},[source],'Wie hoch war der Umsatz von Hafenwerk 2025?');
+  const messages = JSON.parse(call.mock.calls[1].arguments[1].body).messages;
+  assert.match(messages[1].content,/Umsatz Geschäftsjahr 2025 4,2 Mio/);
+});

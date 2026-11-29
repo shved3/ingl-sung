@@ -167,8 +167,14 @@ async function selectGroqContext(env, assessed, question) {
     documents.get(passage.doc).push(passage);
   }
   const candidates = [...documents.values()];
+  const terms = tokens(question).filter(t => t.length >= 4 && /\p{L}/u.test(t));
+  const direct = assessed.filter(p => {
+    const title = p.name.toLowerCase(), body = p.body.toLowerCase();
+    return terms.some(t => title.includes(t)) &&
+      terms.some(t => !title.includes(t) && body.includes(t));
+  }).sort((a,b) => b.score - a.score || a.position - b.position);
   const catalogue = candidates.map((items, index) => {
-    const sample = [...items].sort((a, b) => b.body.length - a.body.length)[0];
+    const sample = direct.find(p => p.doc === items[0].doc) || items[0];
     return { id: index, titel: sample.name.slice(0, 100), auszug: sample.body.slice(0, 180) };
   });
   const ranked = [];
@@ -183,11 +189,20 @@ async function selectGroqContext(env, assessed, question) {
   }
   const chosen = new Set();
   let budget = 6500;
+  // Preserve specific title-and-body matches even when the catalogue returns no IDs.
+  let reserved = 2400;
+  for (const p of direct) {
+    const cost = p.body.length + p.name.length + 100;
+    if (cost > reserved) continue;
+    chosen.add(p.id);
+    budget -= cost;
+    reserved -= cost;
+  }
   for (let rank = 0; rank < 6; rank++) {
     for (const batch of ranked) {
       const items = candidates[batch[rank]];
       if (!items) continue;
-      const sorted = [...items].sort((a, b) => (b.body.length >= 100) - (a.body.length >= 100) || b.score - a.score || b.body.length - a.body.length);
+      const sorted = [...items].sort((a, b) => b.score - a.score || b.body.length - a.body.length);
       let docBudget = 2400;
       for (const p of sorted) {
         const cost = p.body.length + p.name.length + 100;
@@ -200,7 +215,7 @@ async function selectGroqContext(env, assessed, question) {
   }
   return assessed.map(p => {
     const decision = chosen.has(p.id) ? (p.decision === 'excluded' ? 'protected' : p.decision) : 'excluded';
-    return { ...p, decision, reason: chosen.has(p.id) ? 'Semantisch ausgewählte Quelle; Originalabsatz in der begrenzten Auswahl.' : 'Außerhalb der begrenzten semantischen Quellenauswahl.' };
+    return { ...p, decision, reason: chosen.has(p.id) && direct.some(hit => hit.id === p.id) ? 'Passender Dokumenttitel und Suchbegriff in der Originalstelle.' : chosen.has(p.id) ? 'Semantisch ausgewählte Quelle; Originalabsatz in der begrenzten Auswahl.' : 'Außerhalb der begrenzten semantischen Quellenauswahl.' };
   });
 }
 
@@ -450,6 +465,7 @@ export async function answer(env, docs, question, history = [], options = {}) {
       'Codepunkte bewerten formale Eigenschaften, nicht Wahrheit. Prüfe ALLE Abschnitte, insbesondere mögliche Gegenbelege mit auswahl=protected. Niedrige Punkte sind kein Grund, Widersprüche zu ignorieren.',
       'Gib JSON mit fazit, begruendung, luecke, missing (boolean) und refs (Liste von {id,quote}) zurück. Die Textfelder sind Zeichenketten.',
       'Benenne den tatsächlichen Vertragspartner, bevor du vertragliche Folgen bewertest. Ein Verstoß unter einem Vertrag mit einem anderen Rechtsträger ist nur ein Risikohinweis für die angefragte Partei. Schreibe ihr ohne eigene maßgebliche Regel weder ein Verbot noch eine Pflicht zur Entscheidung zu. Verstehe Entscheidungsfragen als Bitte um eine fachliche Einschätzung anhand der Unterlagen. Prüfe zuerst, welche konkreten Fakten für und gegen die Entscheidung sprechen. Erläutere diese mit Zahlen, Bedingungen und Quellen in mehreren Absätzen, auch wenn eine Regel, Zuständigkeit oder endgültige Freigabe fehlt. In diesem Fall gehören das belegte Teilergebnis in fazit, seine Herleitung in begruendung, die Quellen in refs und allein der verbleibende Nachweis in luecke. Ein fehlender Beschluss allein rechtfertigt keine leere Analyse. Formuliere ein bedingtes Ergebnis, falls die endgültige Entscheidung zusätzliche Angaben erfordert.',
+      'Bei Kennzahlen müssen Unternehmen, Zeitraum, Betrag und Einheit zum Beleg passen. Nenne bei einem fehlenden Vergleichsjahr ausdrücklich den vorhandenen Wert mit Jahr und den fehlenden Vergleichswert.',
       'fazit beantwortet die konkrete Frage direkt. begruendung verbindet belegte Tatsachen und zeigt bei Berechnungen Zahlen, Einheiten und Rechenweg.',
       'Belege jede wesentliche Tatsachenbehauptung durch ein wörtliches Zitat. Fehlt ein Nachweis oder widersprechen sich entscheidende Angaben, setze missing=true und benenne die offene Angabe in luecke.',
       groq ? 'Für refs verwende ausschließlich Objekte mit id wie {"id":"Q3"}. Wähle die konkreten Abschnitte, die deine Aussagen tragen. Der Server übernimmt deren Originalwortlaut als Zitat.' : '',
